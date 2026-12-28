@@ -1,0 +1,431 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rodrigue Tavernier</title>
+<meta name="description" content="Rodrigue Tavernier">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<canvas id="pattern" aria-hidden="true"></canvas>
+
+<header class="hero">
+  <nav aria-label="Main">
+    <a href="#work">Work</a>
+    <a href="#education">Education</a>
+    <a href="blog/">Blog</a>
+    <a href="photography/">Photography</a>
+    <a href="#about">About</a>
+    <a href="#contact">Contact</a>
+  </nav>
+  <div>
+    <h1>Rodrigue Tavernier</h1>
+    <p>Computer Science and Mathematics enjoyer.</p>
+    <p>Amateur photographer.</p>
+  </div>
+</header>
+
+<main>
+  <section id="work">
+    <h2>Work</h2>
+    <ul class="projects">
+      <li><a href="#work"><h3>Braid</h3><time>2026</time>
+        <p>R&D Intern</p>
+        <p>Worked on shape representation and optimization.</p></a></li>
+      <li><a href="#work"><h3>MetraLabs</h3><time>2025</time>
+        <p>R&D Intern</p>
+        <p>Object detection for robots.</p></a></li>
+    </ul>
+  </section>
+
+  <section id="education" class=""education>
+    <h2>Education</h2>
+    <ul class="projects">
+      <li><a href="#education"><h3>TUM</h3><time>2026</time>
+        <p>Computer Science Master degree at Technical University of Munich.</p></a></li>
+      <li><a href="#education"><h3>Ecole polyechnique</h3><time>2023-2026</time>
+        <p>Engineering degree at Ecole polytechnique. Promo X2023.</p></a></li>
+    </ul>
+  </section>
+
+  <section id="about">
+    <h2>About</h2>
+    <div>
+      <p>I have a strong background in Computer Science and Mathematics. Currently based in Germany for my studies. Planning on pursing a PhD in France.</p>
+      <p>Currently very interested in shape representation and computer vision tasks. I am also trying to get into photography.</p>
+    </div>
+  </section>
+
+  <section id="contact" class="contact">
+    <h2>Contact</h2>
+    <div>
+      <p><a class="email" href="mailto:tavernier.rodrigue@gmail.com">tavernier.rodrigue@gmail.com</a></p>
+      <div class="links">
+        <a href="https://github.com/RoroKuso">GitHub</a>
+        <a href="https://www.linkedin.com/in/rodrigue-tavernier/">LinkedIn</a>
+        <a href="#contact">Résumé</a>
+        <a href="https://www.instagram.com/roro_parigot.photo/">Photo IG</a>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <a href="background/">Curious about the background?</a>
+  <button id="motion" type="button" hidden>Pause background</button>
+</footer>
+
+<script type="module">
+// ---- Background settings ----
+const MODES = [[3, 1, 1], [1, 3, 1], [2, 2, 0.5]]; // [m, n, amplitude]
+const SPEED = 0.12;       // vibration speed
+const HEIGHT = 0.2;       // relief height, relative to the shorter side of the window
+const TILT = 1.1;         // 0 looks straight down
+const CELL = 44;          // grid spacing in CSS pixels
+const LINE_WIDTH = 1.1;   // CSS pixels
+const LINE_GREY = 0.36;   // keep low enough for text to stay readable on top
+const SHADE = [0.02, 0.22]; // greys for amplitude -1 and +1
+const SCROLLED_OPACITY = 0.5; // the pattern dims behind the longer text
+
+// Unseen spheres roll on the surface, pass through each other and leave fading traces,
+// drawn as small graphs: nodes along the path, joined by straight edges.
+const SPHERES = 2;
+const TRACE_DURATION = 1.2; // seconds
+const NODE_SPACING = 30;    // CSS pixels travelled between nodes
+const NODE_SIZE = 6;        // CSS pixels
+const NODE_GREY = 0.9;
+const EDGE_WIDTH = 1.4;     // CSS pixels
+const EDGE_GREY = 0.65;
+const GRAVITY = 1.5;
+const FRICTION = 0.3;       // 1/s
+
+const SEGMENTS = 128, SAMPLES = 4;
+
+// Dirichlet harmonics of the window rectangle: u = sum a sin(m pi x) sin(n pi y), zero on all edges.
+const shader = /* wgsl */`
+const PI = 3.14159265359;
+const SEGMENTS = ${SEGMENTS}u;
+const EYE_DISTANCE = 2.0;
+
+struct Scene {
+  size: vec2f,       // window size, with the shorter side = 1
+  cells: vec2f,      // grid cells across and up
+  halfWidth: vec2f,  // half the line width, in clip units
+  height: f32,
+  tilt: f32,
+  modes: array<vec4f, ${MODES.length}>, // m, n, normalised amplitude at the current time, unused
+}
+@group(0) @binding(0) var<uniform> scene: Scene;
+
+fn amplitude(p: vec2f) -> f32 {
+  var u = 0.0;
+  for (var i = 0; i < ${MODES.length}; i++) {
+    let s = sin(PI * scene.modes[i].xy * p);
+    u += scene.modes[i].z * s.x * s.y;
+  }
+  return u;
+}
+
+struct VSOut { @builtin(position) pos: vec4f, @location(0) xy: vec2f }
+
+@vertex fn shadeVS(@builtin(vertex_index) i: u32) -> VSOut {
+  let p = vec2f(f32(i & 1u), f32(i >> 1u));
+  return VSOut(vec4f(p * 2.0 - 1.0, 0.0, 1.0), p);
+}
+@fragment fn shadeFS(in: VSOut) -> @location(0) vec4f {
+  let grey = mix(${SHADE[0]}, ${SHADE[1]}, amplitude(in.xy) * 0.5 + 0.5);
+  // Half a grey level of noise hides banding in the dark gradients.
+  let noise = fract(52.9829189 * fract(dot(in.pos.xy, vec2f(0.06711056, 0.00583715)))) - 0.5;
+  return vec4f(vec3f(grey + noise / 255.0), 1.0);
+}
+
+// Lift p onto the surface, then project it from the eye back onto the window plane.
+fn project(p: vec2f) -> vec2f {
+  let z = scene.height * amplitude(p);
+  let fromEye = (p - 0.5) * scene.size + vec2f(0.0, scene.tilt);
+  return (p + fromEye * z / (EYE_DISTANCE - z) / scene.size) * 2.0 - 1.0;
+}
+
+@vertex fn lineVS(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> @builtin(position) vec4f {
+  let columns = u32(scene.cells.x) + 1u;
+  let vertical = i < columns;
+  let across = select(f32(i - columns) / scene.cells.y, f32(i) / scene.cells.x, vertical);
+  let t0 = f32(v / 6u) / f32(SEGMENTS);
+  let t1 = f32(v / 6u + 1u) / f32(SEGMENTS);
+  let a = project(select(vec2f(t0, across), vec2f(across, t0), vertical));
+  let b = project(select(vec2f(t1, across), vec2f(across, t1), vertical));
+
+  var corners = array<vec2f, 6>(vec2f(0, -1), vec2f(1, -1), vec2f(0, 1), vec2f(0, 1), vec2f(1, -1), vec2f(1, 1));
+  let c = corners[v % 6u];
+  let d = (b - a) * scene.size; // measure the direction in undistorted units
+  let dir = d / max(length(d), 1e-9);
+  return vec4f(mix(a, b, c.x) + vec2f(-dir.y, dir.x) * c.y * scene.halfWidth, 0.0, 1.0);
+}
+@fragment fn lineFS() -> @location(0) vec4f { return vec4f(vec3f(${LINE_GREY}), 1.0); }
+
+// ---- Trace: each instance is one edge with the nodes at its two ends ----
+@group(0) @binding(1) var<storage, read> trace: array<vec4f>; // x, y, freshness from 0 to 1, unused
+
+struct TraceOut {
+  @builtin(position) pos: vec4f,
+  @location(0) xy: vec2f, // clip position in undistorted units
+  @location(1) @interpolate(flat) id: u32,
+}
+fn onScreen(id: u32) -> vec2f { return project(trace[id].xy) * scene.size; }
+fn pixel() -> f32 { return scene.halfWidth.x * scene.size.x * ${2 / LINE_WIDTH}; } // one CSS pixel
+
+@vertex fn traceVS(@builtin(vertex_index) v: u32, @builtin(instance_index) id: u32) -> TraceOut {
+  let a = onScreen(id);
+  let b = onScreen(id + 1u);
+  let w = pixel() * ${Math.max(NODE_SIZE, EDGE_WIDTH) / 2 + 1};
+  let p = mix(min(a, b) - w, max(a, b) + w, vec2f(f32(v & 1u), f32(v >> 1u)));
+  return TraceOut(vec4f(p / scene.size, 0.0, 1.0), p, id);
+}
+@fragment fn traceFS(in: TraceOut) -> @location(0) vec4f {
+  let a = onScreen(in.id);
+  let b = onScreen(in.id + 1u);
+  let freshA = trace[in.id].z;
+  let freshB = trace[in.id + 1u].z;
+  let ab = b - a;
+  let t = clamp(dot(in.xy - a, ab) / max(dot(ab, ab), 1e-12), 0.0, 1.0);
+  // Distances in CSS pixels, with edges softened over one screen pixel.
+  let toEdge = length(in.xy - a - t * ab) / pixel();
+  let toNodes = vec2f(length(in.xy - a), length(in.xy - b)) / pixel();
+  let soft = max(fwidth(in.xy.x) / pixel(), 1e-6);
+  let edge = clamp((${EDGE_WIDTH / 2} - toEdge) / soft + 0.5, 0.0, 1.0) * mix(freshA, freshB, t);
+  let nodes = clamp((${NODE_SIZE / 2} - toNodes) / soft + 0.5, vec2f(0.0), vec2f(1.0)) * vec2f(freshA, freshB);
+  return vec4f(vec3f(max(edge * ${EDGE_GREY}, max(nodes.x, nodes.y) * ${NODE_GREY})), 1.0);
+}`;
+
+// ---- The rolling spheres ----
+// Positions run from 0 to 1 across the window; speeds are in shorter window sides per second.
+const ROLLING = 5 / 7;      // a solid ball that rolls accelerates 5/7 as fast as one that slides
+const MAX_SPEED = 3, MIN_SPEED = 0.01, PHYSICS_STEP = 1 / 240;
+const MAX_POINTS = 256;     // per sphere
+// points: [{ x, y, t, start }], where start begins a new stroke
+const spheres = Array.from({ length: SPHERES }, () => ({
+  x: Math.random(), y: Math.random(), vx: 0, vy: 0, points: [], movedAt: 0, cut: false,
+}));
+let clock = 0, debt = 0;
+
+// Slope of the surface under a sphere, for modes [m, n, a] and window size [w, h, shorter side in CSS pixels].
+function slope(sphere, waves, size) {
+  let gx = 0, gy = 0;
+  for (const [m, n, a] of waves) {
+    const mx = Math.PI * m, ny = Math.PI * n;
+    gx += a * mx * Math.cos(mx * sphere.x) * Math.sin(ny * sphere.y);
+    gy += a * ny * Math.sin(mx * sphere.x) * Math.cos(ny * sphere.y);
+  }
+  return [HEIGHT * gx / size[0], HEIGHT * gy / size[1]];
+}
+
+// How far (x, y) is from the last node, as a fraction of the node spacing.
+function progress({ points }, x, y, size) {
+  const end = points.at(-1);
+  return Math.hypot((x - end.x) * size[0], (y - end.y) * size[1]) * size[2] / NODE_SPACING;
+}
+
+function record({ points }, x, y, start = false) {
+  points.push({ x, y, t: clock, start });
+  if (points.length > MAX_POINTS) points.shift();
+}
+
+function step(sphere, waves, size) {
+  const [gx, gy] = slope(sphere, waves, size);
+  const pull = -ROLLING * GRAVITY / (1 + gx * gx + gy * gy) * PHYSICS_STEP;
+  const drag = Math.exp(-FRICTION * PHYSICS_STEP);
+  sphere.vx = (sphere.vx + pull * gx) * drag;
+  sphere.vy = (sphere.vy + pull * gy) * drag;
+  const speed = Math.hypot(sphere.vx, sphere.vy), moving = speed >= MIN_SPEED;
+  if (speed > MAX_SPEED) { sphere.vx *= MAX_SPEED / speed; sphere.vy *= MAX_SPEED / speed; }
+
+  const x = sphere.x + sphere.vx * PHYSICS_STEP / size[0];
+  const y = sphere.y + sphere.vy * PHYSICS_STEP / size[1];
+  // Leaving through one edge enters through the opposite one.
+  sphere.x = x - Math.floor(x);
+  sphere.y = y - Math.floor(y);
+  if (sphere.x !== x || sphere.y !== y) {
+    if (moving && !sphere.cut && sphere.points.length) record(sphere, x, y);
+    if (moving) record(sphere, sphere.x, sphere.y, true);
+    sphere.cut = !moving;
+  }
+  if (moving) {
+    sphere.movedAt = clock;
+    if (!sphere.points.length || sphere.cut) {
+      record(sphere, sphere.x, sphere.y, true);
+      sphere.cut = false;
+    } else if (progress(sphere, sphere.x, sphere.y, size) >= 1) {
+      record(sphere, sphere.x, sphere.y);
+    }
+  }
+}
+
+function roll(dt, waves, size) {
+  clock += dt;
+  for (debt += dt; debt >= PHYSICS_STEP; debt -= PHYSICS_STEP) {
+    for (const sphere of spheres) step(sphere, waves, size);
+  }
+  for (const { points } of spheres) {
+    while (points.length && points[0].t < clock - TRACE_DURATION) points.shift();
+  }
+}
+
+// Write the traces into data and return their strokes.
+function packTraces(data) {
+  const strokes = [];
+  let i = 0;
+  for (const { x, y, points, movedAt, cut } of spheres) {
+    if (!points.length) continue;
+    const path = cut ? points : [...points, { x, y, t: movedAt }];
+    path.forEach((p, k) => {
+      if (!k || p.start) strokes.push({ first: i, count: 0 });
+      strokes.at(-1).count++;
+      data.set([p.x, p.y, Math.max(0, 1 - (clock - p.t) / TRACE_DURATION), 0], 4 * i++);
+    });
+  }
+  return strokes.filter(({ count }) => count > 1);
+}
+
+const canvas = document.getElementById('pattern');
+const button = document.getElementById('motion');
+let playing = !matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+function dim() {
+  const t = Math.min(scrollY / (innerHeight * 0.7), 1);
+  canvas.style.opacity = 1 - t * (1 - SCROLLED_OPACITY);
+}
+addEventListener('scroll', dim, { passive: true });
+dim();
+
+async function start() {
+  const adapter = await navigator.gpu?.requestAdapter();
+  if (!adapter) throw new Error('WebGPU is not available');
+  const device = await adapter.requestDevice();
+  const context = canvas.getContext('webgpu');
+  const format = navigator.gpu.getPreferredCanvasFormat();
+  context.configure({ device, format });
+
+  const module = device.createShaderModule({ code: shader });
+  const bindGroupLayout = device.createBindGroupLayout({
+    entries: [
+      { binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: {} },
+      { binding: 1, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: { type: 'read-only-storage' } },
+    ],
+  });
+  const layout = device.createPipelineLayout({ bindGroupLayouts: [bindGroupLayout] });
+  const makePipeline = (name, topology, blend) => device.createRenderPipelineAsync({
+    layout,
+    vertex: { module, entryPoint: name + 'VS' },
+    fragment: { module, entryPoint: name + 'FS', targets: [{ format, blend }] },
+    primitive: { topology },
+    multisample: { count: SAMPLES },
+  });
+  // Keeping the brighter value means nodes shared by two edges never add up.
+  const brightest = { operation: 'max', srcFactor: 'one', dstFactor: 'one' };
+  const [shade, line, stroke] = await Promise.all([
+    makePipeline('shade', 'triangle-strip'),
+    makePipeline('line', 'triangle-list'),
+    makePipeline('trace', 'triangle-strip', { color: brightest, alpha: brightest }),
+  ]);
+
+  const data = new Float32Array(8 + 4 * MODES.length);
+  const buffer = device.createBuffer({ size: data.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+  const traceData = new Float32Array(4 * Math.max(SPHERES, 1) * (MAX_POINTS + 1));
+  const traceBuffer = device.createBuffer({
+    size: traceData.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+  });
+  const bindGroup = device.createBindGroup({
+    layout: bindGroupLayout,
+    entries: [{ binding: 0, resource: { buffer } }, { binding: 1, resource: { buffer: traceBuffer } }],
+  });
+  const total = MODES.reduce((sum, [, , a]) => sum + Math.abs(a), 0) || 1;
+
+  let msaa = null, time = 0, last = 0, frame = 0, lost = false;
+
+  function windowSize() {
+    const w = canvas.clientWidth, h = canvas.clientHeight, short = Math.min(w, h);
+    return [w / short, h / short, short];
+  }
+  // [m, n, amplitude] now. Each mode vibrates at the square root of its eigenvalue on this rectangle.
+  function currentWaves(size) {
+    return MODES.map(([m, n, a]) =>
+      [m, n, a / total * Math.cos(Math.PI * Math.hypot(m / size[0], n / size[1]) * time)]);
+  }
+
+  function draw() {
+    const w = canvas.clientWidth, h = canvas.clientHeight, short = Math.min(w, h);
+    if (!short) return;
+    const ratio = Math.min(devicePixelRatio, 2, device.limits.maxTextureDimension2D / Math.max(w, h));
+    const width = Math.max(1, Math.floor(w * ratio)), height = Math.max(1, Math.floor(h * ratio));
+    if (!msaa || msaa.width !== width || msaa.height !== height) {
+      canvas.width = width;
+      canvas.height = height;
+      msaa?.destroy();
+      msaa = device.createTexture({
+        size: [width, height], format, sampleCount: SAMPLES, usage: GPUTextureUsage.RENDER_ATTACHMENT,
+      });
+    }
+
+    const size = windowSize();
+    const cells = [Math.max(1, Math.round(w / CELL)), Math.max(1, Math.round(h / CELL))];
+    data.set([size[0], size[1], ...cells, LINE_WIDTH / w, LINE_WIDTH / h, HEIGHT, TILT]);
+    currentWaves(size).forEach((wave, i) => data.set(wave, 8 + 4 * i));
+    device.queue.writeBuffer(buffer, 0, data);
+    const strokes = packTraces(traceData);
+    device.queue.writeBuffer(traceBuffer, 0, traceData);
+
+    const encoder = device.createCommandEncoder();
+    const pass = encoder.beginRenderPass({
+      colorAttachments: [{
+        view: msaa.createView(),
+        resolveTarget: context.getCurrentTexture().createView(),
+        loadOp: 'clear',
+        storeOp: 'discard',
+      }],
+    });
+    pass.setBindGroup(0, bindGroup);
+    pass.setPipeline(shade);
+    pass.draw(4);
+    pass.setPipeline(line);
+    pass.draw(SEGMENTS * 6, cells[0] + cells[1] + 2);
+    pass.setPipeline(stroke);
+    for (const { first, count } of strokes) pass.draw(4, count - 1, 0, first);
+    pass.end();
+    device.queue.submit([encoder.finish()]);
+  }
+
+  function requestDraw() {
+    if (!frame && !lost) frame = requestAnimationFrame(tick);
+  }
+  function tick(now) {
+    frame = 0;
+    if (playing) {
+      const dt = last ? Math.min((now - last) / 1000, 0.1) : 0;
+      time += dt * SPEED;
+      if (canvas.clientWidth && canvas.clientHeight) {
+        const size = windowSize();
+        roll(dt, currentWaves(size), size);
+      }
+      last = now;
+      requestDraw();
+    } else {
+      last = 0;
+    }
+    draw();
+  }
+
+  const label = () => { button.textContent = playing ? 'Pause background' : 'Play background'; };
+  button.onclick = () => { playing = !playing; label(); requestDraw(); };
+  label();
+  button.hidden = false;
+  device.lost.then(() => { lost = true; canvas.hidden = button.hidden = true; });
+  new ResizeObserver(requestDraw).observe(canvas);
+  requestDraw();
+}
+
+// Without WebGPU the page simply keeps its plain dark background.
+start().catch(e => { canvas.hidden = true; console.info('Background disabled:', e.message); });
+</script>
+</body>
+</html>

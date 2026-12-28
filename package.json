@@ -1,0 +1,12 @@
+{
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "preview": "node build.mjs && python3 -m http.server 8000 --bind 127.0.0.1"
+  },
+  "dependencies": {
+    "marked": "^18.4.4",
+    "sharp": "^0.35.6"
+  }
+}

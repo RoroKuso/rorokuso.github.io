@@ -1,0 +1,4 @@
+node_modules/
+.DS_Store
+# Full-size originals stay on your computer; the build makes web copies.
+photos/
